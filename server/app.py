@@ -517,12 +517,15 @@ async def delete_photo(
     # Remove files
     for d in [config.upload_dir, config.gaussian_dir, config.thumbnail_dir]:
         for f in d.glob(f"{photo_id}*"):
-            f.unlink(missing_ok=True)
+            if f.is_dir():
+                shutil.rmtree(f, ignore_errors=True)
+            else:
+                f.unlink(missing_ok=True)
 
     # Remove render dir
     render_dir = config.render_dir / photo_id
     if render_dir.exists():
-        shutil.rmtree(render_dir)
+        shutil.rmtree(render_dir, ignore_errors=True)
 
     # Remove from DB
     db["photos"] = [p for p in db["photos"] if p["id"] != photo_id]
