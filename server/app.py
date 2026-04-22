@@ -144,7 +144,7 @@ async def upload_photo(
     _auth: bool = Depends(optional_auth),
 ):
     """Upload a photo. Returns immediately with an ID; processing happens async."""
-    if not config.sharp_available:
+    if not worker.sharp_available:
         raise HTTPException(
             status_code=503,
             detail="ml-sharp is not installed. Install with: pip install ml-sharp",
@@ -260,7 +260,7 @@ async def process_photo(
     _auth: bool = Depends(optional_auth),
 ):
     """Manually trigger processing for an uploaded photo."""
-    if not config.sharp_available:
+    if not worker.sharp_available:
         raise HTTPException(
             status_code=503,
             detail="ml-sharp is not installed. Install with: pip install ml-sharp",
