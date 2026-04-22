@@ -1,0 +1,13 @@
+[project]
+name = "photo-splat-wall"
+version = "0.1.0"
+description = "AI-powered 3D photo wall with Gaussian Splatting"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    "python-multipart>=0.0.18",
+    "pillow>=11.0.0",
+    "pydantic>=2.10.0",
+    "aiofiles>=24.1.0",
+]

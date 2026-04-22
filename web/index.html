@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Photo Splat Wall</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐙</text></svg>">
+<link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+<!-- Header -->
+<header class="header">
+  <div class="header-inner">
+    <div class="logo">
+      <span class="logo-icon">🐙</span>
+      <h1>Photo Splat Wall</h1>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" id="uploadBtn" title="Upload Photo">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        Upload
+      </button>
+      <button class="btn btn-secondary" id="statsBtn" title="Wall Stats">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+        </svg>
+        Stats
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- Main Content -->
+<main class="main">
+  <!-- Upload Drop Zone -->
+  <div class="dropzone" id="dropzone">
+    <div class="dropzone-content">
+      <div class="dropzone-icon">📸</div>
+      <p class="dropzone-text">Drop photos here or click to browse</p>
+      <p class="dropzone-hint">Supports JPG, PNG, WebP • Max 20MB</p>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden>
+    </div>
+  </div>
+
+  <!-- Photo Grid -->
+  <div class="wall" id="wall">
+    <div class="wall-header">
+      <h2>Photo Wall</h2>
+      <div class="wall-controls">
+        <select id="filterSelect">
+          <option value="all">All Photos</option>
+          <option value="completed">✅ Completed</option>
+          <option value="processing">⏳ Processing</option>
+          <option value="pending">📥 Pending</option>
+          <option value="failed">❌ Failed</option>
+        </select>
+        <select id="sortSelect">
+          <option value="newest">Newest First</option>
+          <option value="oldest">Oldest First</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid" id="photoGrid"></div>
+    <div class="pagination" id="pagination"></div>
+  </div>
+</main>
+
+<!-- Modal: Photo Detail / 3D Viewer -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal" id="photoModal">
+    <button class="modal-close" id="modalClose" title="Close">✕</button>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<!-- Modal: Stats -->
+<div class="modal-overlay" id="statsOverlay">
+  <div class="modal modal-small">
+    <button class="modal-close" id="statsClose" title="Close">✕</button>
+    <div class="stats-content" id="statsContent"></div>
+  </div>
+</div>
+
+<!-- Modal: Render Controls -->
+<div class="modal-overlay" id="renderOverlay">
+  <div class="modal modal-small">
+    <h3 class="modal-title">Generate Render</h3>
+    <div class="render-form" id="renderForm">
+      <input type="hidden" id="renderPhotoId">
+      <div class="form-group">
+        <label>Camera Trajectory</label>
+        <select id="renderTrajectory">
+          <option value="parallax">Parallax (Horizontal Shift)</option>
+          <option value="orbit">Orbit (360° Rotation)</option>
+          <option value="shake">Shake (Handheld Jitter)</option>
+          <option value="forward">Forward (Push In)</option>
+          <option value="zoom">Zoom (Zoom In/Out)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Output Format</label>
+        <select id="renderFormat">
+          <option value="video">MP4 Video</option>
+          <option value="gif">Animated GIF</option>
+          <option value="frames">Individual Frames</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Frames</label>
+          <input type="number" id="renderFrames" value="120" min="30" max="600">
+        </div>
+        <div class="form-group">
+          <label>FPS</label>
+          <input type="number" id="renderFps" value="30" min="1" max="60">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Resolution</label>
+          <input type="number" id="renderRes" value="1024" min="256" max="4096" step="256">
+        </div>
+        <div class="form-group">
+          <label>FOV</label>
+          <input type="number" id="renderFov" value="50" min="10" max="120" step="5">
+        </div>
+      </div>
+      <button class="btn btn-primary btn-full" id="renderSubmit">Generate Render</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast notifications -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script src="/static/js/api.js"></script>
+<script src="/static/js/renderer.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>
