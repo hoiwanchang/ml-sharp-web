@@ -422,8 +422,8 @@ async def serve_render(
             path = render_dir / photo["render_filename"]
         if not path.exists():
             raise HTTPException(status_code=404, detail="Render file not found")
-    media_type = "video/mp4" if filename.endswith(".mp4") else "image/gif"
-    return FileResponse(path, media_type=media_type, filename=filename)
+    media_type = "video/mp4" if path.suffix.lower() == ".mp4" else "image/gif"
+    return FileResponse(path, media_type=media_type, filename=path.name)
 
 
 @app.get("/api/thumbnails/{filename}")

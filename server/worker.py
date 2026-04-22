@@ -167,13 +167,19 @@ class SharpWorker:
                         print(f"  [stderr] {line}")
                 return None
 
-            # ml-sharp outputs: {output_dir}/{gaussian_name}.mp4
-            mp4_files = list(output_dir.glob("*.mp4"))
-            if not mp4_files:
-                for p in output_dir.rglob("*.mp4"):
-                    mp4_files.append(p)
-                    break
+            # ml-sharp outputs: {output_dir}/{photo_id}.mp4 and optionally {photo_id}.depth.mp4
+            # Prefer the non-depth render (the main video)
+            main_render = output_dir / f"{gaussian_path.stem}.mp4"
+            if main_render.exists():
+                return main_render
 
+            # Fallback: find first non-depth mp4
+            for f in output_dir.glob("*.mp4"):
+                if ".depth." not in f.name:
+                    return f
+
+            # Last resort: any mp4
+            mp4_files = list(output_dir.glob("*.mp4"))
             if mp4_files:
                 return mp4_files[0]
             return None
