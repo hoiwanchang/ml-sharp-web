@@ -57,7 +57,7 @@ class SharpWorker:
 
         cmd = [
             sharp_cmd, "predict",
-            str(image_path),
+            "-i", str(image_path),
             "-o", str(output_dir),
         ]
         if config.sharp_checkpoint:
@@ -126,7 +126,7 @@ class SharpWorker:
 
         cmd = [
             sharp_cmd, "render",
-            str(gaussian_path),
+            "-i", str(gaussian_path),
             "-o", str(output_dir),
             "--frames", str(frames),
             "--fps", str(fps),

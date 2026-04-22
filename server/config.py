@@ -26,7 +26,7 @@ class Config:
 
     # Paths
     base_dir: Path = field(default_factory=lambda: Path(os.getenv(
-        "BASE_DIR", str(Path.home() / "photo-splat-wall")
+        "BASE_DIR", str(Path(__file__).parent.parent / "data")
     )))
     upload_dir: Path = field(init=False)
     gaussian_dir: Path = field(init=False)
