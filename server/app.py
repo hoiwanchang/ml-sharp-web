@@ -44,6 +44,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Ensure data directories exist
+config.upload_dir.mkdir(parents=True, exist_ok=True)
+config.gaussian_dir.mkdir(parents=True, exist_ok=True)
+config.render_dir.mkdir(parents=True, exist_ok=True)
+config.thumbnail_dir.mkdir(parents=True, exist_ok=True)
+config.static_dir.mkdir(parents=True, exist_ok=True)
+
 # Serve static files (web frontend)
 app.mount("/static", StaticFiles(directory=str(config.static_dir)), name="static")
 
@@ -176,7 +183,16 @@ async def upload_photo(
         f.write(content)
 
     # Create thumbnail
-    thumb_path = create_thumbnail(upload_path)
+    thumb_path = config.thumbnail_dir / f"{photo_id}_thumb.jpg"
+    try:
+        with Image.open(upload_path) as img:
+            img.thumbnail((512, 512), Image.LANCZOS)
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            img.save(thumb_path, "JPEG", quality=85)
+    except Exception as e:
+        print(f"[thumbnail] Warning: could not create thumbnail for {upload_path}: {e}")
+        thumb_path = None
 
     # Get dimensions
     width, height = get_image_dimensions(upload_path)
@@ -346,8 +362,8 @@ async def render_photo(
             render_url = f"/api/renders/{photo_id}/output.{fmt}"
 
             # Update photo record
-            db = _load_db()
-            _update_photo(db, photo_id, {
+            db2 = _load_db()
+            _update_photo(db2, photo_id, {
                 "status": PhotoStatus.COMPLETED.value,
                 "render_url": render_url,
                 "render_format": fmt,
