@@ -66,14 +66,24 @@ class SharpWorker:
             cmd.extend(["--device", config.sharp_device])
 
         print(f"[worker] Running sharp predict: {' '.join(cmd)}")
+        print(f"[worker] timeout={config.sharp_predict_timeout}s, device={config.sharp_device}")
         try:
             result = subprocess.run(
                 cmd, capture_output=True, text=True,
-                timeout=120,  # ml-sharp should be fast
+                timeout=config.sharp_predict_timeout,
             )
             if result.returncode != 0:
                 print(f"[worker] sharp predict failed (rc={result.returncode}):")
-                print(result.stderr[-1000:] if result.stderr else "no stderr")
+                stderr = result.stderr.strip()
+                if stderr:
+                    for line in stderr.split('\n')[-20:]:
+                        print(f"  [stderr] {line}")
+                else:
+                    print("  [stderr] (empty)")
+                stdout = result.stdout.strip()
+                if stdout:
+                    for line in stdout.split('\n')[-20:]:
+                        print(f"  [stdout] {line}")
                 return None
 
             # ml-sharp outputs .ply files in the output dir
@@ -96,7 +106,8 @@ class SharpWorker:
             return None
 
         except subprocess.TimeoutExpired:
-            print("[worker] sharp predict timed out after 120s")
+            print(f"[worker] sharp predict TIMED OUT after {config.sharp_predict_timeout}s")
+            print("[worker] This likely means ml-sharp is stuck (no GPU / model loading issue).")
             return None
         except Exception as e:
             print(f"[worker] sharp predict error: {e}")

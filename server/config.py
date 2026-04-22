@@ -38,6 +38,7 @@ class Config:
     sharp_checkpoint: str = _env("SHARP_CHECKPOINT", "")
     sharp_device: str = _env("SHARP_DEVICE", "auto")
     sharp_batch_size: int = _env("SHARP_BATCH_SIZE", 1, int)
+    sharp_predict_timeout: int = _env("SHARP_PREDICT_TIMEOUT", 600, int)
 
     # Rendering
     render_resolution: int = _env("RENDER_RESOLUTION", 1024, int)
