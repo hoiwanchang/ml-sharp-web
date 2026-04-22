@@ -2,6 +2,7 @@
 # =============================================================
 #  Photo Splat Wall — Server Setup Script
 #  Target: Ubuntu 20.04/22.04/24.04 + NVIDIA GPU
+#  Uses: uv for Python management, Python 3.13
 #  Usage: sudo bash setup-server.sh
 # =============================================================
 set -euo pipefail
@@ -41,8 +42,17 @@ info "GPU: $GPU_INFO"
 step "Installing system dependencies"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq python3 python3-pip python3-venv ffmpeg curl git wget ca-certificates build-essential
+apt-get install -y -qq python3 python3-pip python3-venv python3.13 python3.13-venv \
+    ffmpeg curl git wget ca-certificates build-essential
 info "Done"
+
+# ── Install uv ────────────────────────────────────────────────
+step "Installing uv (Python package manager)"
+if ! command -v uv &>/dev/null; then
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    export PATH="$HOME/.local/bin:$PATH"
+fi
+info "uv $(uv --version)"
 
 # ── App user & directories ────────────────────────────────────
 step "Setting up directories"
@@ -68,10 +78,18 @@ else
     }
 fi
 
-# ── Python venv + PyTorch ────────────────────────────────────
-step "Python + PyTorch (CUDA auto-detect)"
-python3 -m venv "$APP_DIR/venv"
-source "$APP_DIR/venv/bin/activate"
+# ── Create venv with uv + Python 3.13 ────────────────────────
+step "Creating Python 3.13 virtual environment with uv"
+cd "$APP_DIR"
+
+# Use uv to create venv with Python 3.13
+uv venv --python 3.13 .venv 2>/dev/null || uv venv --python 3.13 .venv
+
+info "venv: $APP_DIR/.venv (Python 3.13)"
+
+# ── PyTorch ──────────────────────────────────────────────────
+step "PyTorch (CUDA auto-detect)"
+source "$APP_DIR/.venv/bin/activate"
 
 # Auto-detect CUDA version from nvidia-smi
 CUDA_VER=$("$NVIDIA_SMII" --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)
@@ -87,8 +105,7 @@ else
 fi
 info "PyTorch CUDA tag: $CUDA_TAG"
 
-pip install --upgrade pip setuptools wheel -q
-pip install --no-cache-dir "torch torchvision torchaudio" \
+uv pip install --no-cache-dir "torch torchvision torchaudio" \
     --index-url "https://download.pytorch.org/whl/$CUDA_TAG" -q
 info "PyTorch installed ($CUDA_TAG)"
 
@@ -101,15 +118,15 @@ git clone --depth 1 https://github.com/apple/ml-sharp.git /tmp/ml-sharp 2>/dev/n
 }
 
 cd /tmp/ml-sharp
-pip install --no-cache-dir -r requirements.txt -q
-pip install --no-cache-dir -e . -q
+uv pip install --no-cache-dir -r requirements.txt -q
+uv pip install --no-cache-dir -e . -q
 cd /tmp
 info "ml-sharp installed"
 
 # ── Install app dependencies ──────────────────────────────────
 step "App dependencies"
 cd /tmp/photo-splat-wall-src
-pip install --no-cache-dir -r requirements.txt -q
+uv pip install --no-cache-dir -e . -q
 info "App dependencies installed"
 
 # ── Deploy app ────────────────────────────────────────────────
@@ -147,9 +164,9 @@ Type=simple
 User=splatwall
 Group=splatwall
 WorkingDirectory=/opt/photo-splat-wall
-Environment=PATH=/opt/photo-splat-wall/venv/bin:/usr/bin:/usr/local/bin
+Environment=PATH=/opt/photo-splat-wall/.venv/bin:/usr/local/bin:/usr/bin:/home/splatwall/.local/bin
 EnvironmentFile=/opt/photo-splat-wall/.env
-ExecStart=/opt/photo-splat-wall/venv/bin/uvicorn server.app:app \
+ExecStart=/opt/photo-splat-wall/.venv/bin/uvicorn server.app:app \
     --host 0.0.0.0 \
     --port 8080 \
     --workers 1 \
@@ -213,7 +230,7 @@ echo -e "  ${CYAN}Files:${NC}"
 echo "    App:    $APP_DIR"
 echo "    Data:   $DATA_DIR"
 echo "    Config: $APP_DIR/.env"
-echo "    Venv:   $APP_DIR/venv"
+echo "    Venv:   $APP_DIR/.venv  (uv managed, Python 3.13)"
 echo ""
 echo -e "  ${CYAN}Firewall (if needed):${NC}"
 echo "    sudo ufw allow 8080/tcp"

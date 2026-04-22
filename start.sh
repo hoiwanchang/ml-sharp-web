@@ -10,7 +10,14 @@ cd "$(dirname "$0")"
 if [ -f .env ]; then
     set -a
     source .env
-    set +a
+    set -a
+fi
+
+# Activate uv-managed venv if it exists
+if [ -d ".venv" ] && [ -f ".venv/bin/activate" ]; then
+    source .venv/bin/activate
+elif [ -d "venv" ] && [ -f "venv/bin/activate" ]; then
+    source venv/bin/activate
 fi
 
 MODE="${1:-dev}"
