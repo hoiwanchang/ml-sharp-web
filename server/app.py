@@ -3,6 +3,7 @@ Photo Splat Wall — FastAPI Application
 Main entry point. Sets up routes, middleware, and lifecycle.
 """
 
+import asyncio
 import json
 import shutil
 import time
