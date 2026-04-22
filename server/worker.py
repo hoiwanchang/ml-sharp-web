@@ -45,9 +45,19 @@ class SharpWorker:
 
     def _sharp_predict(self, image_path: Path, output_dir: Path) -> Optional[Path]:
         """Run 'sharp predict' on an image. Returns path to .ply file."""
+        # Find sharp executable (from pip install or venv bin)
+        sharp_cmd = shutil.which("sharp")
+        if not sharp_cmd:
+            # Try using the same python venv's scripts directory
+            scripts_dir = Path(sys.executable).parent / "Scripts" if sys.platform == "win32" else Path(sys.executable).parent / "bin"
+            sharp_cmd = str(scripts_dir / "sharp")
+            if not Path(sharp_cmd).exists():
+                print("[worker] sharp executable not found")
+                return None
+
         cmd = [
-            sys.executable, "-m", "sharp", "predict",
-            "-i", str(image_path),
+            sharp_cmd, "predict",
+            str(image_path),
             "-o", str(output_dir),
         ]
         if config.sharp_checkpoint:
@@ -105,9 +115,18 @@ class SharpWorker:
     ) -> Optional[Path]:
         """Run 'sharp render' to generate camera trajectory output."""
         output_dir.mkdir(parents=True, exist_ok=True)
+        # Find sharp executable
+        sharp_cmd = shutil.which("sharp")
+        if not sharp_cmd:
+            scripts_dir = Path(sys.executable).parent / "Scripts" if sys.platform == "win32" else Path(sys.executable).parent / "bin"
+            sharp_cmd = str(scripts_dir / "sharp")
+            if not Path(sharp_cmd).exists():
+                print("[worker] sharp executable not found for render")
+                return None
+
         cmd = [
-            sys.executable, "-m", "sharp", "render",
-            "-i", str(gaussian_path),
+            sharp_cmd, "render",
+            str(gaussian_path),
             "-o", str(output_dir),
             "--frames", str(frames),
             "--fps", str(fps),
