@@ -117,14 +117,24 @@ class SharpWorker:
         self,
         gaussian_path: Path,
         output_dir: Path,
-        trajectory: TrajectoryType,
-        fmt: RenderStyle,
+        trajectory: TrajectoryType = TrajectoryType.PARALLAX,
+        fmt: RenderStyle = RenderStyle.VIDEO,
         frames: int = 120,
         fps: int = 30,
         resolution: int = 1024,
         fov: float = 50.0,
     ) -> Optional[Path]:
-        """Run 'sharp render' to generate camera trajectory output."""
+        """Run 'sharp render' to generate camera trajectory video.
+
+        Note: ml-sharp's 'sharp render' only supports -i, -o, -v flags.
+        All trajectory/resolution parameters are controlled by ml-sharp's
+        internal camera.TrajectoryParams defaults:
+          - type: rotate_forward (default)
+          - num_steps: 60
+          - num_repeats: 1
+          - resolution: auto from metadata
+        Output is always an MP4 video.
+        """
         output_dir.mkdir(parents=True, exist_ok=True)
         # Find sharp executable
         sharp_cmd = shutil.which("sharp")
@@ -139,105 +149,41 @@ class SharpWorker:
             sharp_cmd, "render",
             "-i", str(gaussian_path),
             "-o", str(output_dir),
-            "--frames", str(frames),
-            "--fps", str(fps),
-            "--resolution", str(resolution),
-            "--fov", str(fov),
         ]
-
-        # Add trajectory type
-        traj_map = {
-            TrajectoryType.PARALLAX: "parallax",
-            TrajectoryType.ORBIT: "orbit",
-            TrajectoryType.SHAKE: "shake",
-            TrajectoryType.FORWARD: "forward",
-            TrajectoryType.ZOOM: "zoom",
-        }
-        cmd.extend(["--trajectory", traj_map.get(trajectory, "parallax")])
+        if fmt == RenderStyle.VIDEO:
+            cmd.append("-v")
 
         print(f"[worker] Running sharp render: {' '.join(cmd)}")
         try:
             result = subprocess.run(
                 cmd, capture_output=True, text=True,
-                timeout=600,  # rendering can take a while
+                timeout=600,
             )
             if result.returncode != 0:
                 print(f"[worker] sharp render failed (rc={result.returncode}):")
-                print(result.stderr[-1000:] if result.stderr else "no stderr")
+                stderr = result.stderr.strip()
+                if stderr:
+                    for line in stderr.split('\n')[-20:]:
+                        print(f"  [stderr] {line}")
                 return None
 
-            # Find output files
-            if fmt == RenderStyle.VIDEO:
-                # Look for mp4
-                mp4_files = list(output_dir.glob("*.mp4"))
-                if mp4_files:
-                    return mp4_files[0]
-            elif fmt == RenderStyle.GIF:
-                gif_files = list(output_dir.glob("*.gif"))
-                if gif_files:
-                    return gif_files[0]
+            # ml-sharp outputs: {output_dir}/{gaussian_name}.mp4
+            mp4_files = list(output_dir.glob("*.mp4"))
+            if not mp4_files:
+                for p in output_dir.rglob("*.mp4"):
+                    mp4_files.append(p)
+                    break
 
-            # If no video/gif, check for frames and convert
-            frame_files = sorted(output_dir.glob("frame_*.png"))
-            if not frame_files:
-                frame_files = sorted(output_dir.glob("*.png"))
-
-            if frame_files and fmt == RenderStyle.VIDEO:
-                # Convert frames to video with ffmpeg
-                video_path = output_dir / "output.mp4"
-                ffmpeg_cmd = [
-                    "ffmpeg", "-y", "-framerate", str(fps),
-                    "-i", str(output_dir / "frame_%04d.png"),
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    str(video_path)
-                ]
-                subprocess.run(ffmpeg_cmd, capture_output=True, timeout=300)
-                if video_path.exists():
-                    return video_path
-
-            if frame_files and fmt == RenderStyle.GIF:
-                gif_path = output_dir / "output.gif"
-                ffmpeg_cmd = [
-                    "ffmpeg", "-y", "-framerate", str(fps),
-                    "-i", str(output_dir / "frame_%04d.png"),
-                    "-vf", "split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-                    "-loop", "0", str(gif_path)
-                ]
-                subprocess.run(ffmpeg_cmd, capture_output=True, timeout=300)
-                if gif_path.exists():
-                    return gif_path
-
-            # Return first found file
-            all_outputs = (
-                list(output_dir.glob("*.mp4")) +
-                list(output_dir.glob("*.gif")) +
-                list(output_dir.glob("*.png"))
-            )
-            if all_outputs:
-                return all_outputs[0]
-
+            if mp4_files:
+                return mp4_files[0]
             return None
 
         except subprocess.TimeoutExpired:
-            print("[worker] sharp render timed out")
+            print(f"[worker] sharp render TIMED OUT after 600s")
             return None
         except Exception as e:
             print(f"[worker] sharp render error: {e}")
             return None
-
-    def convert_gif_optimized(self, video_path: Path, output_path: Path,
-                               fps: int = 15, scale: str = "0.5:1") -> bool:
-        """Use ffmpeg to create an optimized GIF from video."""
-        cmd = [
-            "ffmpeg", "-y", "-i", str(video_path),
-            "-vf", f"fps={fps},scale={scale},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-            "-loop", "0", str(output_path)
-        ]
-        try:
-            result = subprocess.run(cmd, capture_output=True, timeout=300)
-            return result.returncode == 0 and output_path.exists()
-        except Exception:
-            return False
 
 
 # Global worker instance
