@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================
 #  Photo Splat Wall — Server Setup Script
-#  Target: Ubuntu 22.04/24.04 + NVIDIA GPU (GTX 1080 Ti / A4000 etc.)
+#  Target: Ubuntu 20.04/22.04/24.04 + NVIDIA GPU
 #  Usage: sudo bash setup-server.sh
 # =============================================================
 set -euo pipefail
@@ -13,7 +13,7 @@ BLUE='\033[0;34m'; CYAN='\033[0;36m'; NC='\033[0m'
 info()  { echo -e "${GREEN}[✓]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
 error() { echo -e "${RED}[✗]${NC} $*" >&2; }
-step()  { echo -e "\n${CYAN}═══ $* ═══${NC}"; }
+step()  { echo -e "\n${CYAN}═══════ $* ═══════${NC}"; }
 
 # ── Root check ────────────────────────────────────────────────
 if [[ $EUID -ne 0 ]]; then
@@ -21,144 +21,122 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-# ── 1. Check NVIDIA GPU ───────────────────────────────────────
-step "1. Checking NVIDIA GPU"
-if ! command -v nvidia-smi &>/dev/null; then
-    warn "nvidia-smi not found. Checking for NVIDIA driver..."
-    # Try WSL2 path
-    if [[ -f /usr/lib/wsl/lib/nvidia-smi ]]; then
-        export PATH="/usr/lib/wsl/lib:$PATH"
-        info "Found WSL2 nvidia-smi"
-    else
-        error "No NVIDIA driver detected. ml-sharp requires a CUDA-capable GPU."
-        error "Install NVIDIA drivers first: https://www.nvidia.com/Download/index.aspx"
+# ── Find nvidia-smi (works on bare metal, Docker, WSL2) ──────
+NVIDIA_SMII=""
+for p in /usr/bin/nvidia-smi /usr/lib/wsl/lib/nvidia-smi /usr/local/nvidia/bin/nvidia-smi; do
+    if [[ -x "$p" ]]; then NVIDIA_SMII="$p"; break; fi
+done
+if [[ -z "$NVIDIA_SMII" ]]; then
+    error "No NVIDIA driver detected. ml-sharp requires a CUDA GPU."
+    exit 1
+fi
+info "nvidia-smi: $NVIDIA_SMII"
+
+# ── GPU Info ──────────────────────────────────────────────────
+step "GPU Detection"
+GPU_INFO=$("$NVIDIA_SMII" --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -1)
+info "GPU: $GPU_INFO"
+
+# ── System dependencies ───────────────────────────────────────
+step "Installing system dependencies"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq python3 python3-pip python3-venv ffmpeg curl git wget ca-certificates build-essential
+info "Done"
+
+# ── App user & directories ────────────────────────────────────
+step "Setting up directories"
+APP_USER="splatwall"
+APP_DIR="/opt/photo-splat-wall"
+DATA_DIR="/var/lib/photo-splat-wall"
+
+id "$APP_USER" &>/dev/null || useradd -r -s /usr/sbin/nologin "$APP_USER"
+mkdir -p "$DATA_DIR"/{uploads,gaussians,renders,thumbnails}
+mkdir -p "$APP_DIR"
+
+# ── Clone app ─────────────────────────────────────────────────
+step "Installing Photo Splat Wall"
+cd /tmp
+
+# Try local copy first, then git
+if [[ -d ~/photo-splat-wall ]]; then
+    cp -r ~/photo-splat-wall /tmp/photo-splat-wall-src
+else
+    git clone --depth 1 https://git.icm.sustech.edu.cn/icm-apps/ml-sharp-web.git /tmp/photo-splat-wall-src 2>/dev/null || {
+        error "Cannot clone project. Please copy ~/photo-splat-wall to this server first."
         exit 1
-    fi
+    }
 fi
 
-GPU_INFO=$(/usr/bin/nvidia-smi --query-gpu=name,memory.total,driver_version,cuda_version --format=csv,noheader 2>/dev/null | head -1)
-info "GPU detected: $GPU_INFO"
+# ── Python venv + PyTorch ────────────────────────────────────
+step "Python + PyTorch (CUDA auto-detect)"
+python3 -m venv "$APP_DIR/venv"
+source "$APP_DIR/venv/bin/activate"
 
-CUDA_VERSION=$(/usr/bin/nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)
-CUDA_MAJOR=${CUDA_VERSION%%.*}
+# Auto-detect CUDA version from nvidia-smi
+CUDA_VER=$("$NVIDIA_SMII" --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)
+CUDA_MAJOR=${CUDA_VER%%.*}
 
-# CUDA 12.x vs 11.x for PyTorch
 if [[ "$CUDA_MAJOR" -ge 12 ]]; then
     CUDA_TAG="cu124"
 elif [[ "$CUDA_MAJOR" -ge 11 ]]; then
     CUDA_TAG="cu121"
 else
-    warn "CUDA $CUDA_VERSION detected — using CPU-only PyTorch fallback"
+    warn "CUDA $CUDA_VER — using CPU-only PyTorch (slow inference)"
     CUDA_TAG="cpu"
 fi
 info "PyTorch CUDA tag: $CUDA_TAG"
 
-# ── 2. System dependencies ────────────────────────────────────
-step "2. Installing system dependencies"
-export DEBIAN_FRONTEND=noninteractive
+pip install --upgrade pip setuptools wheel -q
+pip install --no-cache-dir "torch torchvision torchaudio" \
+    --index-url "https://download.pytorch.org/whl/$CUDA_TAG" -q
+info "PyTorch installed ($CUDA_TAG)"
 
-apt-get update
-apt-get install -y \
-    python3 python3-pip python3-venv \
-    ffmpeg curl git wget ca-certificates \
-    build-essential
-
-info "System dependencies installed"
-
-# ── 3. Create application user ────────────────────────────────
-step "3. Creating application"
-APP_USER="splatwall"
-APP_DIR="/opt/photo-splat-wall"
-DATA_DIR="/var/lib/photo-splat-wall"
-
-if id "$APP_USER" &>/dev/null; then
-    warn "User $APP_USER already exists"
-else
-    useradd -r -s /usr/sbin/nologin -d "$APP_DIR" "$APP_USER"
-    info "Created user $APP_USER"
-fi
-
-# Create directories
-mkdir -p "$DATA_DIR"/{uploads,gaussians,renders,thumbnails}
-mkdir -p "$APP_DIR"
-
-# ── 4. Clone & install app ────────────────────────────────────
-step "4. Installing Photo Splat Wall"
-cd /tmp
-if [[ -d /tmp/ml-sharp ]]; then
-    rm -rf /tmp/ml-sharp
-fi
-
-# Clone ml-sharp
-git clone --depth 1 https://github.com/apple/ml-sharp.git /tmp/ml-sharp
-info "Cloned ml-sharp"
-
-# Clone app (use local copy if available)
-if [[ -d ~/photo-splat-wall ]]; then
-    cp -r ~/photo-splat-wall /tmp/photo-splat-wall-src
-else
-    warn "~/photo-splat-wall not found. Please copy the project to this server first."
-    error "Aborting. Copy ~/photo-splat-wall (or your local copy) to this server."
+# ── ml-sharp ──────────────────────────────────────────────────
+step "Installing ml-sharp from GitHub"
+rm -rf /tmp/ml-sharp
+git clone --depth 1 https://github.com/apple/ml-sharp.git /tmp/ml-sharp 2>/dev/null || {
+    error "Failed to clone ml-sharp from GitHub."
     exit 1
-fi
+}
 
-# Create Python venv
-python3 -m venv "$APP_DIR/venv"
-source "$APP_DIR/venv/bin/activate"
-
-# Install PyTorch with CUDA
-step "   Installing PyTorch ($CUDA_TAG)..."
-pip install --no-cache-dir "torch torchvision torchaudio" --index-url "https://download.pytorch.org/whl/$CUDA_TAG"
-info "PyTorch installed"
-
-# Install ml-sharp from source
-step "   Installing ml-sharp..."
 cd /tmp/ml-sharp
-pip install --no-cache-dir -r requirements.txt
-pip install --no-cache-dir -e .
+pip install --no-cache-dir -r requirements.txt -q
+pip install --no-cache-dir -e . -q
 cd /tmp
 info "ml-sharp installed"
 
-# Install app dependencies
-step "   Installing app dependencies..."
+# ── Install app dependencies ──────────────────────────────────
+step "App dependencies"
 cd /tmp/photo-splat-wall-src
-pip install --no-cache-dir -r requirements.txt
+pip install --no-cache-dir -r requirements.txt -q
 info "App dependencies installed"
 
-# Copy app to final location
+# ── Deploy app ────────────────────────────────────────────────
+step "Deploying app to $APP_DIR"
 rm -rf "$APP_DIR"/*
 cp -a /tmp/photo-splat-wall-src/. "$APP_DIR/"
 
-# ── 5. Configure ─────────────────────────────────────────────
-step "5. Configuring"
+# ── Configure ─────────────────────────────────────────────────
+step "Configuring"
 
-# Create .env
 cat > "$APP_DIR/.env" << 'ENVEOF'
-# Photo Splat Wall — Server Configuration
 HOST=0.0.0.0
 PORT=8080
 WORKERS=1
-
-# Bearer key authentication (set to something secret if you want auth)
 BEARER_KEY=
-
-# ml-sharp
 SHARP_CHECKPOINT=
 SHARP_DEVICE=cuda
-
-# Rendering defaults
 RENDER_RESOLUTION=1024
 RENDER_FOV=50.0
 RENDER_FRAMES=120
 RENDER_FPS=30
 RENDER_TRAJECTORY=parallax
-
-# Limits
 MAX_PHOTO_SIZE=4096
 MAX_UPLOAD_MB=20
 ENVEOF
 
-# Create systemd service
+# Systemd service
 cat > /etc/systemd/system/photo-splat-wall.service << 'SVCEOF'
 [Unit]
 Description=Photo Splat Wall — 3D Gaussian Splat Photo Gallery
@@ -185,69 +163,58 @@ StandardError=journal
 WantedBy=multi-user.target
 SVCEOF
 
-# Set ownership
 chown -R splatwall:splatwall "$APP_DIR"
 chown -R splatwall:splatwall "$DATA_DIR"
 
-# Create symlink for data
-ln -sf "$DATA_DIR" "$APP_DIR/data" || true
-
-# ── 6. Download ml-sharp checkpoint ──────────────────────────
-step "6. Downloading ml-sharp model checkpoint"
+# ── Download checkpoint ───────────────────────────────────────
+step "Downloading ml-sharp checkpoint (~500MB)"
 CHECKPOINT_DIR="$HOME/.cache/torch/hub/checkpoints"
 mkdir -p "$CHECKPOINT_DIR"
 CHECKPOINT_PATH="$CHECKPOINT_DIR/sharp_2572gikvuh.pt"
 if [[ ! -f "$CHECKPOINT_PATH" ]]; then
-    info "Downloading ml-sharp checkpoint (~500MB)..."
-    wget -q --show-progress -O "$CHECKPOINT_PATH" \
+    wget --show-progress -q -O "$CHECKPOINT_PATH" \
         "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt"
     info "Checkpoint downloaded"
 else
     info "Checkpoint already exists"
 fi
 
-# ── 7. Enable service ────────────────────────────────────────
-step "7. Enabling service"
+# ── Enable + Start ────────────────────────────────────────────
+step "Starting service"
 systemctl daemon-reload
 systemctl enable photo-splat-wall
-
-# ── 8. Health check ───────────────────────────────────────────
-step "8. Starting service"
 systemctl start photo-splat-wall
 
 sleep 3
 
 if systemctl is-active --quiet photo-splat-wall; then
-    info "Service started successfully"
+    info "Service running successfully"
 else
-    error "Service failed to start. Check logs:"
-    error "  journalctl -u photo-splat-wall -n 50 --no-pager"
-    error "  tail -50 /opt/photo-splat-wall/error.log"
+    error "Service failed to start."
+    echo "  journalctl -u photo-splat-wall -n 50 --no-pager"
     exit 1
 fi
 
 # ── Done ──────────────────────────────────────────────────────
 echo ""
-echo -e "${GREEN}═══════════════════════════════════════════════${NC}"
+echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
 echo -e "${GREEN}  🐙 Photo Splat Wall is running!${NC}"
-echo -e "${GREEN}═══════════════════════════════════════════════${NC}"
+echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
 echo ""
-echo -e "  🌐 Web UI:        ${BLUE}http://0.0.0.0:8080${NC}"
-echo -e "  📖 API Docs:      ${BLUE}http://0.0.0.0:8080/api/docs${NC}"
+echo -e "  🌐 Web UI:       ${BLUE}http://<server-ip>:8080${NC}"
+echo -e "  📖 API Docs:     ${BLUE}http://<server-ip>:8080/api/docs${NC}"
 echo ""
 echo -e "  ${CYAN}Management:${NC}"
-echo "    systemctl status photo-splat-wall   # status"
-echo "    systemctl restart photo-splat-wall  # restart"
-echo "    systemctl stop photo-splat-wall     # stop"
-echo "    journalctl -u photo-splat-wall -f   # logs"
+echo "    sudo systemctl status photo-splat-wall"
+echo "    sudo systemctl restart photo-splat-wall"
+echo "    sudo journalctl -u photo-splat-wall -f"
 echo ""
-echo -e "  ${CYAN}Configuration:${NC}"
-echo "    Edit: $APP_DIR/.env"
-echo "    Install: $APP_DIR/venv"
-echo "    App dir: $APP_DIR"
-echo "    Data dir: $DATA_DIR"
+echo -e "  ${CYAN}Files:${NC}"
+echo "    App:    $APP_DIR"
+echo "    Data:   $DATA_DIR"
+echo "    Config: $APP_DIR/.env"
+echo "    Venv:   $APP_DIR/venv"
 echo ""
-echo -e "  ${CYAN}Security:${NC}"
-echo "    Set BEARER_KEY in $APP_DIR/.env for API auth"
-echo "    Open firewall: sudo ufw allow 8080/tcp"
+echo -e "  ${CYAN}Firewall (if needed):${NC}"
+echo "    sudo ufw allow 8080/tcp"
 echo ""
