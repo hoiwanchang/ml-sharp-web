@@ -359,6 +359,7 @@ async def render_photo(
 
         if render_path and render_path.exists():
             fmt = render_path.suffix.lstrip(".")
+            # The render file is in the photo_id subdirectory, serve it as output.{fmt}
             render_url = f"/api/renders/{photo_id}/output.{fmt}"
 
             # Update photo record
@@ -367,6 +368,7 @@ async def render_photo(
                 "status": PhotoStatus.COMPLETED.value,
                 "render_url": render_url,
                 "render_format": fmt,
+                "render_filename": render_path.name,
             })
 
     asyncio.create_task(_do_render())
@@ -413,7 +415,13 @@ async def serve_render(
     render_dir = config.render_dir / photo_id
     path = render_dir / filename
     if not path.exists():
-        raise HTTPException(status_code=404, detail="Render file not found")
+        # Try resolving "output.mp4" to the actual filename from DB
+        db = _load_db()
+        photo = _find_photo(db, photo_id)
+        if photo and photo.get("render_filename"):
+            path = render_dir / photo["render_filename"]
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Render file not found")
     media_type = "video/mp4" if filename.endswith(".mp4") else "image/gif"
     return FileResponse(path, media_type=media_type, filename=filename)
 
@@ -460,6 +468,7 @@ async def list_photos(
                 gaussian_url=p.get("gaussian_url"),
                 render_url=p.get("render_url"),
                 render_format=p.get("render_format"),
+                render_filename=p.get("render_filename"),
                 width=p.get("width"),
                 height=p.get("height"),
                 file_size=p.get("file_size"),
@@ -495,6 +504,7 @@ async def get_photo(
         gaussian_url=photo.get("gaussian_url"),
         render_url=photo.get("render_url"),
         render_format=photo.get("render_format"),
+        render_filename=photo.get("render_filename"),
         width=photo.get("width"),
         height=photo.get("height"),
         file_size=photo.get("file_size"),
