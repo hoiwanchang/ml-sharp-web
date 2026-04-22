@@ -54,6 +54,12 @@ config.static_dir.mkdir(parents=True, exist_ok=True)
 # Serve static files (web frontend)
 app.mount("/static", StaticFiles(directory=str(config.static_dir)), name="static")
 
+# Serve thumbnails
+app.mount("/thumbnails", StaticFiles(directory=str(config.thumbnail_dir)), name="thumbnails")
+
+# Serve rendered videos/GIFs
+app.mount("/renders", StaticFiles(directory=str(config.render_dir)), name="renders")
+
 # ── Auth Middleware ───────────────────────────────────────────────────
 
 async def require_auth(request: Request):
@@ -207,7 +213,7 @@ async def upload_photo(
         "width": width,
         "height": height,
         "file_size": len(content),
-        "thumbnail_url": f"/static/thumbnails/{thumb_path.name}" if thumb_path else None,
+        "thumbnail_url": f"/thumbnails/{thumb_path.name}" if thumb_path else None,
     }
 
     db = _load_db()
@@ -384,18 +390,10 @@ async def render_photo(
 @app.get("/api/gaussians/{filename}")
 async def serve_gaussian(
     filename: str,
+    request: Request,
     _auth: bool = Depends(optional_auth),
 ):
     """Serve a .ply Gaussian Splat file."""
-    if not config.bearer_key:
-        # Public access when no auth
-        pass
-    elif not check_auth(
-        Request().headers.get("authorization", "")
-        if hasattr(Request, "headers") else ""
-    ):
-        pass
-
     path = config.gaussian_dir / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="Gaussian file not found")
@@ -409,6 +407,7 @@ async def serve_gaussian(
 async def serve_render(
     photo_id: str,
     filename: str,
+    request: Request,
     _auth: bool = Depends(optional_auth),
 ):
     """Serve a rendered video/GIF."""

@@ -1,7 +1,6 @@
 /**
  * Photo Splat Wall — 3D Gaussian Splat Renderer
- * Uses Three.js for browser-based Gaussian Splat rendering.
- * Supports GaussianSplats3D (preferred) or a WebGL fallback.
+ * Uses Three.js + GaussianSplats3D for browser-based Gaussian Splat rendering.
  */
 
 class GaussianSplatRenderer {
@@ -19,12 +18,23 @@ class GaussianSplatRenderer {
     this.clock = null;
     this.width = container.clientWidth || 600;
     this.height = container.clientHeight || 400;
-    this._three = null;
+    this.gs3d = null; // GaussianSplats3D namespace
+    this._three = null; // THREE namespace
+    this.viewer = null; // GaussianSplats3D Viewer instance
 
     this.init();
   }
 
   init() {
+    // Get references to Three.js and GaussianSplats3D globals
+    this._three = window.THREE;
+    this.gs3d = window["Gaussian Splats 3D"] || window.GaussianSplats3D;
+
+    if (!this._three) {
+      this.showPlaceholder('Three.js not loaded');
+      return;
+    }
+
     this.scene = new this._three.Scene();
     this.clock = new this._three.Clock();
 
@@ -66,58 +76,81 @@ class GaussianSplatRenderer {
   }
 
   async loadSplat(plyUrl) {
+    if (!this.gs3d || !this.gs3d.PLYLoader) {
+      // Fallback to our own parser
+      await this.fallbackRender(plyUrl);
+      return;
+    }
+
     try {
       const response = await fetch(plyUrl);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const buffer = await response.arrayBuffer();
       await this.renderSplatFromBuffer(buffer);
     } catch (err) {
       console.error('Failed to load splat:', err);
-      this.showPlaceholder('Failed to load 3D scene');
+      this.showPlaceholder(`Failed to load 3D scene: ${err.message}`);
     }
   }
 
   async renderSplatFromBuffer(buffer) {
-    // Strategy 1: Try GaussianSplats3D (PLYLoader)
-    if (window.GaussianSplats3D && window.GaussianSplats3D.PLYLoader) {
-      try {
-        const loader = new window.GaussianSplats3D.PLYLoader();
-        const splat = loader.parse(buffer);
-        if (splat && this.scene) {
-          this.scene.clear();
-          this.splatMesh = splat;
-          this.scene.add(splat);
-          this.isPlaying = true;
-          this.animate();
-          return;
+    const gs3d = this.gs3d;
+
+    // Use GaussianSplats3D's PLYLoader
+    try {
+      const loader = new gs3d.PLYLoader();
+      const splat = loader.parse(buffer);
+      if (splat && this.scene) {
+        // Dispose old scene content
+        while (this.scene.children.length > 0) {
+          const child = this.scene.children[0];
+          this.scene.remove(child);
+          child.dispose?.();
         }
-      } catch (e) {
-        console.warn('GaussianSplats3D PLYLoader failed:', e);
+        this.splatMesh = splat;
+        this.scene.add(splat);
+        this.isPlaying = true;
+        this.animate();
+        return;
       }
+    } catch (e) {
+      console.warn('GaussianSplats3D PLYLoader failed, trying alternative:', e);
     }
 
-    // Strategy 2: Try to use gaussian-splatting npm package renderer
-    if (window.createGaussianSplatRenderer) {
-      try {
-        const splatData = this.parseBinaryPly(buffer);
+    // Try the SplatLoader (for .ksplat format, may also handle PLY)
+    try {
+      if (gs3d.SplatLoader) {
+        const splatData = await gs3d.SplatLoader.loadSplatFromBuffer(buffer);
         if (splatData) {
-          this.scene.clear();
-          this.splatMesh = createGaussianSplat(splatData, this._three);
-          this.scene.add(this.splatMesh);
+          while (this.scene.children.length > 0) {
+            const child = this.scene.children[0];
+            this.scene.remove(child);
+            child.dispose?.();
+          }
+          const splatObj = gs3d.SplatLoader.createSplatObject(splatData, this._three);
+          this.splatMesh = splatObj;
+          this.scene.add(splatObj);
           this.isPlaying = true;
           this.animate();
           return;
         }
-      } catch (e) {
-        console.warn('Custom splat renderer failed:', e);
       }
+    } catch (e) {
+      console.warn('SplatLoader failed:', e);
     }
 
-    // Strategy 3: Fallback to point cloud
-    await this.fallbackRender(buffer);
+    // Ultimate fallback
+    await this.fallbackRender(null, buffer);
   }
 
-  async fallbackRender(buffer) {
+  async fallbackRender(plyUrl, buffer) {
     try {
+      if (!buffer) {
+        const response = await fetch(plyUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        buffer = await response.arrayBuffer();
+      }
+
       // Try binary PLY first, then ASCII
       let vertices = this.parseBinaryPly(buffer);
       if (!vertices) {
@@ -125,28 +158,31 @@ class GaussianSplatRenderer {
       }
 
       if (!vertices || vertices.length === 0) {
-        this.showPlaceholder('Unable to parse PLY file. Use GaussianSplats3D for full support.');
+        this.showPlaceholder('Unable to parse PLY file');
         return;
       }
 
       // Downsample if too many
-      const maxPts = 20000;
+      const maxPts = 50000;
       if (vertices.length > maxPts) {
         const step = Math.ceil(vertices.length / maxPts);
         vertices = vertices.filter((_, i) => i % step === 0);
       }
 
-      this.scene.clear();
+      while (this.scene.children.length > 0) {
+        const child = this.scene.children[0];
+        this.scene.remove(child);
+        child.dispose?.();
+      }
 
-      // Create a textured plane with the original image to show something useful
       const geometry = new this._three.BufferGeometry();
       const positions = new Float32Array(vertices.length * 3);
       const colors = new Float32Array(vertices.length * 3);
 
       for (let i = 0; i < vertices.length; i++) {
-        positions[i * 3] = vertices[i].x * 2;
-        positions[i * 3 + 1] = -vertices[i].y * 2;
-        positions[i * 3 + 2] = vertices[i].z * 2;
+        positions[i * 3] = vertices[i].x;
+        positions[i * 3 + 1] = vertices[i].y;
+        positions[i * 3 + 2] = vertices[i].z;
         colors[i * 3] = (vertices[i].r || 128) / 255;
         colors[i * 3 + 1] = (vertices[i].g || 128) / 255;
         colors[i * 3 + 2] = (vertices[i].b || 128) / 255;
@@ -155,8 +191,25 @@ class GaussianSplatRenderer {
       geometry.setAttribute('position', new this._three.BufferAttribute(positions, 3));
       geometry.setAttribute('color', new this._three.BufferAttribute(colors, 3));
 
+      // Compute bounding box for camera positioning
+      let minX = Infinity, maxX = -Infinity;
+      let minY = Infinity, maxY = -Infinity;
+      let minZ = Infinity, maxZ = -Infinity;
+      for (const v of vertices) {
+        minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
+        minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
+        minZ = Math.min(minZ, v.z); maxZ = Math.max(maxZ, v.z);
+      }
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const cz = (minZ + maxZ) / 2;
+      const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ) || 1;
+
+      this.camera.position.set(cx, cy, cz + span * 2);
+      this.camera.lookAt(cx, cy, cz);
+
       const material = new this._three.PointsMaterial({
-        size: 0.03,
+        size: span * 0.03,
         vertexColors: true,
         sizeAttenuation: true,
       });
@@ -172,9 +225,8 @@ class GaussianSplatRenderer {
   }
 
   parseBinaryPly(buffer) {
-    // Parse binary PLY (little-endian)
     const view = new DataView(buffer);
-    const text = new TextDecoder().decode(buffer.slice(0, 4096));
+    const text = new TextDecoder().decode(buffer.slice(0, 8192));
     const lines = text.split('\n');
 
     // Find header end
@@ -185,7 +237,6 @@ class GaussianSplatRenderer {
         break;
       }
     }
-
     if (headerEnd < 0) return null;
 
     // Count vertices
@@ -194,32 +245,12 @@ class GaussianSplatRenderer {
       const m = lines[i].match(/element\s+vertex\s+(\d+)/);
       if (m) vertexCount = parseInt(m[1]);
     }
-
     if (vertexCount === 0) return null;
 
     // Parse header properties to find coordinate and color offsets
-    // For ml-sharp output, standard 3DGS PLY format:
-    // x, y, z, scales (3), rotations (4), f_dc (3*N), opacity, f_rest (45*N), nitrous
-    // Simplified: just extract x,y,z and f_dc[0..2] for color
-
-    // Detect byte offset of header end
-    let offset = 0;
-    for (let i = 0; i <= headerEnd; i++) {
-      offset += lines[i].length + 1; // +1 for \n
-    }
-
-    // For ml-sharp PLY, parse the binary data
-    const LE = true; // little endian
-    const vertices = [];
-
-    // Try to detect format by looking for known patterns
-    // ml-sharp generates 3DGS format with: x, y, z, scale_0, scale_1, scale_2,
-    //   rot_0, rot_1, rot_2, rot_3, f_dc_0..f_dc_N, opacity, f_rest_0..f_rest_M, mask
-    // We need to find the property declarations
-
     let propDefs = [];
     for (let i = 0; i < headerEnd; i++) {
-      const m = lines[i].match(/property\s+(float|char|uchar|int|uint)\s+(\w+)/);
+      const m = lines[i].match(/property\s+(float|char|uchar|int|uint|short|ushort)\s+(\w+)/);
       if (m) {
         propDefs.push({ type: m[1], name: m[2] });
       }
@@ -230,97 +261,64 @@ class GaussianSplatRenderer {
       float: 4, char: 1, uchar: 1, int: 4, uint: 4, short: 2, ushort: 2
     };
 
+    // Find data start offset from header text
+    let dataOffset = 0;
+    for (let i = 0; i <= headerEnd; i++) {
+      dataOffset += lines[i].length + 1; // +1 for \n
+    }
+
+    // Calculate offsets for simple (non-list) properties
+    let byteOffset = dataOffset;
     let propOffsets = {};
-    let byteOffset = offset;
     for (const prop of propDefs) {
       propOffsets[prop.name] = byteOffset;
       byteOffset += typeSizes[prop.type] || 4;
     }
 
-    // Check if there's a list type (e.g., f_rest)
-    let listCount = 0;
+    // Skip list properties
     for (let i = 0; i < headerEnd; i++) {
       const m = lines[i].match(/property\s+list\s+(\w+)\s+(\w+)\s+(\w+)/);
       if (m) {
-        propOffsets[m[3]] = byteOffset; // offset of the list
-        // Find the element count property before it
-        let elemCountProp = null;
-        for (let j = i - 1; j >= 0; j--) {
-          const em = lines[j].match(/property\s+(\w+)\s+(\w+)/);
-          if (em && em[2] === m[2]) {
-            elemCountProp = em;
-            break;
-          }
-        }
-        if (elemCountProp) {
-          // List: [count_type] [count] [elem_type] [elem1] ... [elemN]
-          const countSize = typeSizes[elemCountProp[1]] || 4;
-          byteOffset += countSize; // skip count
-          const elemSize = typeSizes[m[1]] || 4;
-          byteOffset += propOffsets[m[3]] - byteOffset; // this is already set
-          // Actually we need to calculate: count + N * elem_size
-          // For simplicity, we'll just skip based on property order
-        }
+        propOffsets[m[3]] = byteOffset;
+        byteOffset += 4; // count size
       }
     }
 
-    // Simplified approach: assume standard 3DGS PLY format from ml-sharp
-    // x, y, z, scale_0, scale_1, scale_2, rot_0..rot_3, f_dc_0..f_dc_3 (for 1 channel)
-    // opacity, f_rest..., mask
-    // Use a more robust binary reader
+    // Parse vertices
+    const LE = true;
+    const vertices = [];
 
-    if (vertexCount > 500000) {
-      // For very large files, just read first N vertices
-      const sampleCount = Math.min(vertexCount, 30000);
-      const sampleStep = Math.ceil(vertexCount / sampleCount);
+    // Determine vertex byte size
+    let vertexByteSize = byteOffset - dataOffset;
+    if (vertexByteSize <= 0) return null;
 
-      for (let i = 0; i < sampleCount; i++) {
-        const vIdx = i * sampleStep;
-        const vOffset = offset + vIdx * this._vertexByteSize;
+    const sampleCount = Math.min(vertexCount, 50000);
+    const sampleStep = Math.max(1, Math.ceil(vertexCount / sampleCount));
 
-        if (vOffset + 12 > buffer.byteLength) break;
+    // Find color property - try f_dc_0, f_dc, red, or the first float after xyz
+    const colorOffset = propOffsets.f_dc_0 ?? propOffsets.f_dc ?? -1;
 
-        const x = view.getFloat32(vOffset + (propOffsets.x || 0), LE);
-        const y = view.getFloat32(vOffset + (propOffsets.y || 4), LE);
-        const z = view.getFloat32(vOffset + (propOffsets.z || 8), LE);
+    for (let i = 0; i < sampleCount; i++) {
+      const vIdx = i * sampleStep;
+      const vOffset = dataOffset + vIdx * vertexByteSize;
 
-        // f_dc properties come after rotations, get color
-        const colorIdx = propOffsets.f_dc_0 ?? -1;
-        let r = 128, g = 128, b = 128;
-        if (colorIdx >= 0) {
-          const f0 = view.getFloat32(vOffset + colorIdx, LE);
-          const f1 = view.getFloat32(vOffset + colorIdx + 4, LE);
-          const f2 = view.getFloat32(vOffset + colorIdx + 8, LE);
-          r = Math.round(((f0 + 1) / 2) * 255);
-          g = Math.round(((f1 + 1) / 2) * 255);
-          b = Math.round(((f2 + 1) / 2) * 255);
-        }
+      if (vOffset + 12 > buffer.byteLength) break;
 
-        vertices.push({ x, y, z, r, g, b });
+      const x = view.getFloat32(vOffset + (propOffsets.x ?? 0), LE);
+      const y = view.getFloat32(vOffset + (propOffsets.y ?? 4), LE);
+      const z = view.getFloat32(vOffset + (propOffsets.z ?? 8), LE);
+
+      let r = 128, g = 128, b = 128;
+      if (colorOffset >= 0 && colorOffset + 12 < vertexByteSize) {
+        const f0 = view.getFloat32(vOffset + colorOffset, LE);
+        const f1 = view.getFloat32(vOffset + colorOffset + 4, LE);
+        const f2 = view.getFloat32(vOffset + colorOffset + 8, LE);
+        r = Math.max(0, Math.min(255, Math.round(((f0 + 1) / 2) * 255)));
+        g = Math.max(0, Math.min(255, Math.round(((f1 + 1) / 2) * 255)));
+        b = Math.max(0, Math.min(255, Math.round(((f2 + 1) / 2) * 255)));
       }
-    } else {
-      const vertexSize = this._vertexByteSize || (byteOffset - offset);
-      for (let i = 0; i < vertexCount; i++) {
-        const vOffset = offset + i * vertexSize;
-        if (vOffset + 12 > buffer.byteLength) break;
 
-        const x = view.getFloat32(vOffset + (propOffsets.x || 0), LE);
-        const y = view.getFloat32(vOffset + (propOffsets.y || 4), LE);
-        const z = view.getFloat32(vOffset + (propOffsets.z || 8), LE);
-
-        const colorIdx = propOffsets.f_dc_0 ?? -1;
-        let r = 128, g = 128, b = 128;
-        if (colorIdx >= 0 && colorIdx + 12 < buffer.byteLength - vOffset) {
-          const f0 = view.getFloat32(vOffset + colorIdx, LE);
-          const f1 = view.getFloat32(vOffset + colorIdx + 4, LE);
-          const f2 = view.getFloat32(vOffset + colorIdx + 8, LE);
-          r = Math.round(((f0 + 1) / 2) * 255);
-          g = Math.round(((f1 + 1) / 2) * 255);
-          b = Math.round(((f2 + 1) / 2) * 255);
-        }
-
-        vertices.push({ x, y, z, r, g, b });
-      }
+      vertices.push({ x, y, z, r, g, b });
     }
 
     return vertices;
@@ -338,16 +336,15 @@ class GaussianSplatRenderer {
         break;
       }
     }
-
     if (headerEnd < 0) return null;
 
     for (let i = headerEnd + 1; i < lines.length && vertices.length < 20000; i++) {
       const parts = lines[i].trim().split(/\s+/);
       if (parts.length >= 3) {
         vertices.push({
-          x: parseFloat(parts[0]),
-          y: parseFloat(parts[1]),
-          z: parseFloat(parts[2]),
+          x: parseFloat(parts[0]) || 0,
+          y: parseFloat(parts[1]) || 0,
+          z: parseFloat(parts[2]) || 0,
           r: parseInt(parts[3]) || 128,
           g: parseInt(parts[4]) || 128,
           b: parseInt(parts[5]) || 128,
@@ -358,21 +355,11 @@ class GaussianSplatRenderer {
     return vertices;
   }
 
-  _calcVertexByteSize() {
-    // Estimate vertex byte size from binary header
-    const text = new TextDecoder().decode(new Uint8Array(this._testBuffer || new ArrayBuffer(0)));
-    // This is called lazily, set this._testBuffer before loadSplat if needed
-    return 256; // default estimate
-  }
-
   showPlaceholder(text) {
     this.container.innerHTML = `
       <div class="viewer-placeholder">
         <div class="viewer-placeholder-icon">🎨</div>
         <div>${text}</div>
-        <div style="font-size: 0.8rem; margin-top: 4px; color: var(--text-muted);">
-          For full Gaussian Splat support, install Three.js + GaussianSplats3D
-        </div>
       </div>
     `;
   }
@@ -399,8 +386,8 @@ class GaussianSplatRenderer {
 
     if (this.isHovering && !this.controls?.autoRotate) {
       const t = this.clock.getElapsedTime();
-      this.camera.position.x = Math.sin(t * 0.8) * 0.15;
-      this.camera.position.y = Math.cos(t * 0.6) * 0.05;
+      this.camera.position.x += Math.sin(t * 0.8) * 0.001;
+      this.camera.position.y += Math.cos(t * 0.6) * 0.0005;
       this.camera.lookAt(0, 0, 0);
     }
 
@@ -411,32 +398,9 @@ class GaussianSplatRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
-  startAnimation() {
-    this.isPlaying = true;
-    this.clock.start();
-    this.animate();
-  }
-
-  stopAnimation() {
-    this.isPlaying = false;
-    if (this.animationId) {
-      cancelAnimationFrame(this.animationId);
-      this.animationId = null;
-    }
-  }
-
-  resetCamera() {
-    this.camera.position.set(0, 0, 2);
-    this.camera.lookAt(0, 0, 0);
-    if (this.controls) this.controls.reset();
-  }
-
   destroy() {
     this.stopAnimation();
     this._resizeObserver?.disconnect();
-    if (this.splatMesh) {
-      this.scene.remove(this.splatMesh);
-    }
     if (this.renderer) {
       this.renderer.dispose();
       if (this.container.contains(this.renderer.domElement)) {

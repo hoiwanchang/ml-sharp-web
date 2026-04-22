@@ -345,30 +345,11 @@ class PhotoSplatWall {
   }
 
   async _loadThreeJs() {
+    // Three.js and GaussianSplats3D are loaded in index.html
     if (!window.THREE) {
-      await this._loadScript('https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.min.js');
+      throw new Error('Three.js not available');
     }
-    if (window.THREE && !window.THREE.OrbitControls) {
-      // Load OrbitControls separately
-      const ctrlUrl = 'https://cdn.jsdelivr.net/npm/three@0.164.1/examples/js/controls/OrbitControls.js';
-      if (!document.querySelector(`script[src="${ctrlUrl}"]`)) {
-        await new Promise((resolve) => {
-          const s = document.createElement('script');
-          s.src = ctrlUrl;
-          s.onload = resolve;
-          s.onerror = resolve; // Non-fatal
-          document.head.appendChild(s);
-        });
-      }
-    }
-    // GaussianSplats3D optional
-    if (!window.GaussianSplats3D) {
-      try {
-        await this._loadScript('https://cdn.jsdelivr.net/npm/gaussian-splats-3d@0.4.0/dist/three.min.js');
-      } catch (e) {
-        console.warn('GaussianSplats3D not available, using fallback');
-      }
-    }
+    // GaussianSplats3D should be loaded; if not, fallback renderer will be used
   }
 
   _loadScript(url) {
