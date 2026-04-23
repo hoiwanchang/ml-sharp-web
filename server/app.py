@@ -52,7 +52,11 @@ config.thumbnail_dir.mkdir(parents=True, exist_ok=True)
 config.static_dir.mkdir(parents=True, exist_ok=True)
 
 # Serve static files (web frontend)
-app.mount("/static", StaticFiles(directory=str(config.static_dir)), name="static")
+# web/ directory is mounted under multiple prefixes so index.html references work
+web_dir = str(config.static_dir)
+app.mount("/static", StaticFiles(directory=web_dir), name="static")
+app.mount("/js", StaticFiles(directory=web_dir + "/js"), name="js")
+app.mount("/css", StaticFiles(directory=web_dir + "/css"), name="css")
 
 # Serve thumbnails
 app.mount("/thumbnails", StaticFiles(directory=str(config.thumbnail_dir)), name="thumbnails")
