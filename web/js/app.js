@@ -1,5 +1,6 @@
 /**
  * Photo Splat Wall — Main Application
+ * Simplified: Upload → Process → Render MP4 → Play/Download
  */
 
 class PhotoSplatWall {
@@ -10,8 +11,6 @@ class PhotoSplatWall {
     this.sortOrder = 'newest';
     this.photos = [];
     this.total = 0;
-    this.currentModalPhoto = null;
-    this.currentRenderer = null;
     this.pollTimers = new Map();
     this.config = { bearerKey: '', baseUrl: window.location.origin };
   }
@@ -72,10 +71,11 @@ class PhotoSplatWall {
 
     document.getElementById('statsBtn')?.addEventListener('click', () => this._showStats());
     document.getElementById('statsClose')?.addEventListener('click', () => this._closeStats());
-    document.getElementById('modalClose')?.addEventListener('click', () => this._closeModal());
+    document.getElementById('videoClose')?.addEventListener('click', () => this._closeVideoModal());
+    document.getElementById('renderSubmit')?.addEventListener('click', () => this._submitRender());
 
-    document.getElementById('modalOverlay')?.addEventListener('click', (e) => {
-      if (e.target === e.currentTarget) this._closeModal();
+    document.getElementById('videoModal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this._closeVideoModal();
     });
     document.getElementById('statsOverlay')?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) this._closeStats();
@@ -84,11 +84,9 @@ class PhotoSplatWall {
       if (e.target === e.currentTarget) this._closeRenderModal();
     });
 
-    document.getElementById('renderSubmit')?.addEventListener('click', () => this._submitRender());
-
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        this._closeModal();
+        this._closeVideoModal();
         this._closeStats();
         this._closeRenderModal();
       }
@@ -147,7 +145,7 @@ class PhotoSplatWall {
     grid.innerHTML = this.photos.map(p => this._photoCardHtml(p)).join('');
 
     grid.querySelectorAll('.photo-card').forEach(card => {
-      card.addEventListener('click', () => this._openPhotoDetail(card.dataset.id));
+      card.addEventListener('click', () => this._openDetail(card.dataset.id));
     });
   }
 
@@ -156,6 +154,7 @@ class PhotoSplatWall {
     const statusText = { pending: '📥 Pending', processing: '⏳ Processing', completed: '✅ Completed', failed: '❌ Failed' }[photo.status] || photo.status;
     const statusIcon = { processing: '<span class="spinner"></span>', failed: '⚠️' }[photo.status] || '';
     const dims = photo.width && photo.height ? `${photo.width}×${photo.height}` : '';
+    const hasRender = !!photo.render_url;
     const thumbUrl = photo.thumbnail_url || '';
 
     return `
@@ -169,6 +168,7 @@ class PhotoSplatWall {
             <div class="card-name" title="${this._esc(photo.original_filename)}">${this._esc(photo.original_filename)}</div>
             <div class="card-meta">
               <span class="card-status ${statusClass}">${statusIcon} ${statusText}</span>
+              ${hasRender ? '<span style="color:var(--info);font-size:0.75rem;">🎬</span>' : ''}
               ${dims ? `<span class="card-dimensions">${dims}</span>` : ''}
             </div>
           </div>
@@ -225,53 +225,71 @@ class PhotoSplatWall {
     this.pollTimers.set('main', timer);
   }
 
-  async _openPhotoDetail(photoId) {
+  // ── Detail Modal (Render + Video Gallery) ──────────────────
+
+  async _openDetail(photoId) {
     try {
       const photo = await api.get(photoId);
-      this.currentModalPhoto = photo;
-      const modal = document.getElementById('modalBody');
-      if (!modal) return;
 
-      const viewerId = 'splatViewer';
-      const renderUrl = photo.render_url || '';
-      const hasGaussian = !!photo.gaussian_url;
-      const hasRender = !!renderUrl;
+      // Find all renders for this photo
+      const allRenders = await api.list(1, 200);
+      // We use render_url from the photo itself; renders are served via /renders/ endpoint
 
-      modal.innerHTML = `
+      const body = document.getElementById('videoBody');
+      if (!body) return;
+
+      const statusText = { pending: '📥 Pending', processing: '⏳ Processing...', completed: '✅ Completed', failed: '❌ Failed' }[photo.status] || photo.status;
+
+      // Build video gallery section
+      let videoGalleryHtml = '';
+      if (photo.status === 'completed') {
+        // Try to find render files from the /renders/{photo_id}/ directory
+        const renderUrl = photo.render_url || '';
+        const renderFormat = photo.render_format;
+
+        if (renderUrl) {
+          const isMp4 = renderUrl.endsWith('.mp4') || renderUrl.includes('.mp4');
+          const isGif = renderUrl.endsWith('.gif') || renderUrl.includes('.gif');
+          videoGalleryHtml = `
+            <div style="margin-top:16px;">
+              <h4 style="margin-bottom:8px;font-size:0.95rem;">🎬 Render Output</h4>
+              ${isMp4 ? `
+                <video controls style="width:100%;border-radius:var(--radius-sm);background:#000;">
+                  <source src="${renderUrl}" type="video/mp4">
+                  Your browser does not support video.
+                </video>
+                <a href="${renderUrl}" download class="btn btn-secondary btn-full" style="margin-top:8px;">📥 Download MP4</a>
+              ` : isGif ? `
+                <img src="${renderUrl}" style="width:100%;border-radius:var(--radius-sm);" alt="Render GIF">
+                <a href="${renderUrl}" download class="btn btn-secondary btn-full" style="margin-top:8px;">📥 Download GIF</a>
+              ` : `
+                <p style="color:var(--text-muted);">Render: ${renderUrl}</p>
+              `}
+            </div>
+          `;
+        } else {
+          videoGalleryHtml = `
+            <div style="margin-top:16px;padding:24px;text-align:center;color:var(--text-muted);">
+              <div style="font-size:2rem;margin-bottom:8px;">🎬</div>
+              <div>No render generated yet</div>
+            </div>
+          `;
+        }
+      }
+
+      body.innerHTML = `
         <div class="detail-grid">
           <div class="detail-preview">
             ${photo.thumbnail_url
               ? `<img src="${photo.thumbnail_url}" alt="${this._esc(photo.original_filename)}" style="width:100%;border-radius:var(--radius-sm);display:block;">`
               : `<div class="viewer-placeholder"><div class="viewer-placeholder-icon">📸</div><div>No preview available</div></div>`
             }
-            ${hasGaussian ? `
-              <div id="${viewerId}" style="margin-top:16px;border-radius:var(--radius-sm);overflow:hidden;background:#000;display:none;">
-                <div class="viewer-placeholder">
-                  <div class="viewer-placeholder-icon">🔄</div>
-                  <div>Loading 3D Splat...</div>
-                </div>
-              </div>
-            ` : ''}
-            ${hasRender ? `
-              <div style="margin-top:16px;">
-                <h4 style="margin-bottom:8px;font-size:0.95rem;">🎬 Render Output</h4>
-                ${renderUrl.endsWith('.mp4') || renderUrl.includes('.mp4')
-                  ? `<video controls style="width:100%;border-radius:var(--radius-sm);background:#000;">
-                       <source src="${renderUrl}" type="video/mp4">
-                       Your browser does not support video.
-                     </video>`
-                  : renderUrl.endsWith('.gif') || renderUrl.includes('.gif')
-                    ? `<img src="${renderUrl}" style="width:100%;border-radius:var(--radius-sm);" alt="Render GIF">`
-                    : `<p style="color:var(--text-muted);">Render file: ${renderUrl}</p>`
-                }
-              </div>
-            ` : ''}
           </div>
           <div>
             <div class="detail-info">
               <div class="detail-field">
                 <div class="detail-label">Status</div>
-                <div class="detail-value">${{ pending: '📥 Pending', processing: '⏳ Processing...', completed: '✅ Completed', failed: '❌ Failed' }[photo.status] || photo.status}</div>
+                <div class="detail-value">${statusText}</div>
               </div>
               <div class="detail-field">
                 <div class="detail-label">Dimensions</div>
@@ -285,85 +303,39 @@ class PhotoSplatWall {
                 <div class="detail-label">Uploaded</div>
                 <div class="detail-value">${new Date(photo.created_at).toLocaleString()}</div>
               </div>
+              ${photo.processed_at ? `
               <div class="detail-field">
                 <div class="detail-label">Processed</div>
-                <div class="detail-value">${photo.processed_at ? new Date(photo.processed_at).toLocaleString() : '—'}</div>
-              </div>
+                <div class="detail-value">${new Date(photo.processed_at).toLocaleString()}</div>
+              </div>` : ''}
+              ${photo.render_format ? `
               <div class="detail-field">
                 <div class="detail-label">Render Format</div>
-                <div class="detail-value">${photo.render_format ? photo.render_format.toUpperCase() : '—'}</div>
-              </div>
+                <div class="detail-value">${photo.render_format.toUpperCase()}</div>
+              </div>` : ''}
             </div>
-            <div class="detail-actions">
-              ${hasGaussian ? `<button class="btn btn-secondary" onclick="wallApp.showSplatViewer('${photo.id}')">🎨 View 3D Splat</button>` : ''}
-              ${photo.status === 'completed' && !hasRender ? `<button class="btn btn-primary" onclick="wallApp.openRenderModal('${photo.id}')">🎬 Generate Render</button>` : ''}
+
+            ${videoGalleryHtml}
+
+            <div class="detail-actions" style="margin-top:16px;">
+              ${photo.status === 'completed' && !renderUrl ? `<button class="btn btn-primary" onclick="wallApp.openRenderModal('${photo.id}')">🎬 Generate Render</button>` : ''}
+              ${renderUrl ? `<a href="${renderUrl}" download class="btn btn-secondary">📥 Download</a>` : ''}
               ${(photo.status === 'pending' || photo.status === 'failed') ? `<button class="btn btn-primary" onclick="wallApp.reprocess('${photo.id}')">🔄 Re-process</button>` : ''}
-              <a class="btn btn-secondary" href="${photo.gaussian_url || '#'}" ${!photo.gaussian_url ? 'disabled' : ''} download>📥 Download .PLY</a>
               <button class="btn btn-secondary" style="color:var(--error);" onclick="wallApp.deletePhoto('${photo.id}')">🗑️ Delete</button>
             </div>
           </div>
         </div>
       `;
 
-      // Try to load 3D viewer if Gaussian Splat available
-      if (hasGaussian) {
-        const viewerEl = document.getElementById(viewerId);
-        if (viewerEl) {
-          viewerEl.style.display = 'block';
-          this._initViewer(viewerEl, photo.gaussian_url);
-        }
-      }
-
-      document.getElementById('modalOverlay').classList.add('active');
+      document.getElementById('videoModal').classList.add('active');
     } catch (err) {
       this._toast(`Failed to load photo detail: ${err.message}`, 'error');
     }
   }
 
-  async _initViewer(container, plyUrl) {
-    try {
-      await this._loadThreeJs();
-
-      if (this.currentRenderer) {
-        this.currentRenderer.destroy();
-      }
-
-      this.currentRenderer = new GaussianSplatRenderer(container);
-      await this.currentRenderer.loadSplat(plyUrl);
-    } catch (err) {
-      console.error('3D viewer init failed:', err);
-      container.style.display = 'block';
-      container.innerHTML = `
-        <div class="viewer-placeholder">
-          <div class="viewer-placeholder-icon">🎨</div>
-          <div>3D Viewer: ${err.message}</div>
-          <div style="font-size:0.8rem;margin-top:8px;color:var(--text-muted);">
-            For full Gaussian Splat support, install Three.js + GaussianSplats3D
-          </div>
-        </div>`;
-    }
+  _closeVideoModal() {
+    document.getElementById('videoModal').classList.remove('active');
   }
-
-  async _loadThreeJs() {
-    // Three.js and GaussianSplats3D are loaded in index.html
-    if (!window.THREE) {
-      throw new Error('Three.js not available');
-    }
-    // GaussianSplats3D should be loaded; if not, fallback renderer will be used
-  }
-
-  _loadScript(url) {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector(`script[src="${url}"]`)) { resolve(); return; }
-      const s = document.createElement('script');
-      s.src = url;
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-
-  showSplatViewer(photoId) { this._openPhotoDetail(photoId); }
 
   async reprocess(photoId) {
     try {
@@ -381,7 +353,7 @@ class PhotoSplatWall {
     try {
       await api.delete(photoId);
       this._toast('Photo deleted', 'success');
-      this._closeModal();
+      this._closeVideoModal();
       await this._loadPhotos();
     } catch (err) {
       this._toast(`Failed: ${err.message}`, 'error');
@@ -399,7 +371,7 @@ class PhotoSplatWall {
       this._toast('Generating render...', 'info');
       await api.render(photoId, {
         trajectory: document.getElementById('renderTrajectory').value,
-        render_format: document.getElementById('renderFormat').value,
+        render_format: 'video', // Always MP4
         frames: parseInt(document.getElementById('renderFrames').value) || 120,
         fps: parseInt(document.getElementById('renderFps').value) || 30,
         resolution: parseInt(document.getElementById('renderRes').value) || 1024,
@@ -407,7 +379,7 @@ class PhotoSplatWall {
       });
       this._closeRenderModal();
       await this._loadPhotos();
-      this._toast('Render started! Check back shortly.', 'success');
+      this._toast('MP4 render started! Check back shortly.', 'success');
     } catch (err) {
       this._toast(`Render failed: ${err.message}`, 'error');
     }
@@ -445,11 +417,6 @@ class PhotoSplatWall {
   }
 
   _closeStats() { document.getElementById('statsOverlay').classList.remove('active'); }
-  _closeModal() {
-    document.getElementById('modalOverlay').classList.remove('active');
-    if (this.currentRenderer) { this.currentRenderer.destroy(); this.currentRenderer = null; }
-    this.currentModalPhoto = null;
-  }
 
   _formatBytes(bytes) {
     if (bytes === 0) return '0 B';
