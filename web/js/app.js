@@ -231,20 +231,15 @@ class PhotoSplatWall {
     try {
       const photo = await api.get(photoId);
 
-      // Find all renders for this photo
-      const allRenders = await api.list(1, 200);
-      // We use render_url from the photo itself; renders are served via /renders/ endpoint
-
       const body = document.getElementById('videoBody');
       if (!body) return;
 
       const statusText = { pending: '📥 Pending', processing: '⏳ Processing...', completed: '✅ Completed', failed: '❌ Failed' }[photo.status] || photo.status;
 
       // Build video gallery section
+      let renderUrl = photo.render_url || '';
       let videoGalleryHtml = '';
       if (photo.status === 'completed') {
-        // Try to find render files from the /renders/{photo_id}/ directory
-        const renderUrl = photo.render_url || '';
         const renderFormat = photo.render_format;
 
         if (renderUrl) {
