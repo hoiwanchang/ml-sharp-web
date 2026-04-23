@@ -1,0 +1,16 @@
+# Photo Splat Wall — Code Owners
+# This file defines individuals or teams that are responsible for code in specific paths.
+
+# Backend
+/server/ kanechang
+
+# Frontend
+/web/ kanechang
+
+# ML / ml-sharp integration
+/ml-sharp/ kanechang
+
+# Deployment
+Dockerfile kanechang
+setup-server.sh kanechang
+start.sh kanechang

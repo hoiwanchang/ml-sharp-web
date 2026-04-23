@@ -1,0 +1,9 @@
+# MANIFEST.in — Files to include in source distributions
+# ml-sharp is a submodule and not shipped in the wheel
+
+include README.md
+include LICENSE
+include pyproject.toml
+
+recursive-include server *.py
+recursive-include web *.html *.css *.js *.png *.jpg
