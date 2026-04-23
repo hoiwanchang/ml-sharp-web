@@ -91,13 +91,15 @@
       <input type="hidden" id="renderPhotoId">
       <div class="form-group">
         <label>Camera Trajectory</label>
-        <select id="renderTrajectory">
-          <option value="parallax">Parallax (Horizontal Shift)</option>
-          <option value="orbit">Orbit (360° Rotation)</option>
-          <option value="shake">Shake (Handheld Jitter)</option>
-          <option value="forward">Forward (Push In)</option>
-          <option value="zoom">Zoom (Zoom In/Out)</option>
+        <select id="renderTrajectory" disabled>
+          <option value="parallax" selected>Rotate Forward (ml-sharp default)</option>
         </select>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">⚠️ ml-sharp only supports one trajectory type</p>
+      </div>
+      <div class="form-group">
+        <label>Output Format</label>
+        <input type="text" value="MP4" disabled>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">⚠️ ml-sharp only outputs MP4</p>
       </div>
       <div class="form-row">
         <div class="form-group">

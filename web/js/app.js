@@ -314,7 +314,8 @@ class PhotoSplatWall {
 
             <div class="detail-actions" style="margin-top:16px;">
               ${photo.status === 'completed' && !renderUrl ? `<button class="btn btn-primary" onclick="wallApp.openRenderModal('${photo.id}')">🎬 Generate Render</button>` : ''}
-              ${renderUrl ? `<a href="${renderUrl}" download class="btn btn-secondary">📥 Download</a>` : ''}
+              ${renderUrl ? `<a href="${renderUrl}" download class="btn btn-secondary">📥 Download Render</a>` : ''}
+              ${photo.gaussian_url ? `<a href="${photo.gaussian_url}" class="btn btn-secondary" download>🎨 Download .PLY</a>` : ''}
               ${(photo.status === 'pending' || photo.status === 'failed') ? `<button class="btn btn-primary" onclick="wallApp.reprocess('${photo.id}')">🔄 Re-process</button>` : ''}
               <button class="btn btn-secondary" style="color:var(--error);" onclick="wallApp.deletePhoto('${photo.id}')">🗑️ Delete</button>
             </div>
